@@ -241,10 +241,13 @@ final class ScrollingTiler {
         clampScroll()
     }
 
-    /// Keeps the screen from scrolling past either end of the strip.
+    /// Keeps the strip on screen. A strip wider than the screen scrolls between its two ends.
+    /// A narrower one stays packed together but can slide anywhere between the screen's left and right edges
+    /// (a negative scroll shifts it right).
     private func clampScroll() {
         let stripWidth = placements.map(\.rect.maxX).max() ?? 0
-        scroll = max(0, min(scroll, stripWidth - screen.width))
+        let overflow = stripWidth - screen.width
+        scroll = max(min(0, overflow), min(scroll, max(0, overflow)))
     }
 
     /// The nearest window in a direction that lines up with this one (shares some height for left/right, some width for up/down).

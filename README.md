@@ -30,7 +30,7 @@ Width shortcuts line the window's left edge up with a 12-column grid, so halves,
 
 ## Scrollable tiling
 
-Press **Control + Option + F** to turn it on. Every window on your screen goes onto a strip that can be wider than the screen. Windows keep their size and pack edge to edge: each one takes the left-most spot it fits in, as high up as possible, so they flow to the right with no gaps. Resize a window by hand and the others move to fit around it. **Swipe four fingers left or right** on the trackpad to scroll through them. You can change how fast it scrolls under **Swipe Speed** in the menu.
+Press **Control + Option + F** to turn it on. Every window on your screen goes onto a strip that can be wider than the screen. Windows keep their size and pack edge to edge: each one takes the left-most spot it fits in, as high up as possible, so they flow to the right with no gaps. Resize a window by hand and the others move to fit around it. **Swipe four fingers left or right** on the trackpad to scroll through them. If the windows together are narrower than the screen, they stay packed together and the swipe slides the whole group anywhere between the screen's left and right edges. You can change how fast it scrolls under **Swipe Speed** in the menu.
 
 | Key (all with Control + Option) | What it does |
 | --- | --- |

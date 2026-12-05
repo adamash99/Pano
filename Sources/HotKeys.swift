@@ -1,13 +1,14 @@
+import AppKit
 import Carbon
 
-/// Registers system-wide Control + Option shortcuts and calls `onPress` with the matching action.
+/// Registers system-wide shortcuts and calls `onPress` with the matching action.
 final class HotKeys {
     private let actions: [Action]
     private let onPress: (Action) -> Void
-    /// Key codes that couldn't be registered, usually because another app (e.g. Magnet) already owns them.
-    private(set) var failedKeyCodes: [Int] = []
+    /// Positions (in the bindings list) of shortcuts another app already owns, e.g. Magnet.
+    private(set) var failed: Set<Int> = []
 
-    init(_ bindings: [(keyCode: Int, action: Action)], onPress: @escaping (Action) -> Void) {
+    init(_ bindings: [(keyCode: Int, modifiers: NSEvent.ModifierFlags, action: Action)], onPress: @escaping (Action) -> Void) {
         self.actions = bindings.map(\.action)
         self.onPress = onPress
 
@@ -25,10 +26,19 @@ final class HotKeys {
 
         for (index, binding) in bindings.enumerated() {
             var ref: EventHotKeyRef?
-            let id = EventHotKeyID(signature: OSType(0x54494C52), id: UInt32(index))  // "TILR"
-            let status = RegisterEventHotKey(UInt32(binding.keyCode), UInt32(controlKey | optionKey), id,
+            let id = EventHotKeyID(signature: OSType(0x50414E4F), id: UInt32(index))  // "PANO"
+            let status = RegisterEventHotKey(UInt32(binding.keyCode), Self.carbonFlags(binding.modifiers), id,
                                              GetApplicationEventTarget(), 0, &ref)
-            if status != noErr { failedKeyCodes.append(binding.keyCode) }
+            if status != noErr { failed.insert(index) }
         }
+    }
+
+    private static func carbonFlags(_ modifiers: NSEvent.ModifierFlags) -> UInt32 {
+        var flags = 0
+        if modifiers.contains(.control) { flags |= controlKey }
+        if modifiers.contains(.option) { flags |= optionKey }
+        if modifiers.contains(.shift) { flags |= shiftKey }
+        if modifiers.contains(.command) { flags |= cmdKey }
+        return UInt32(flags)
     }
 }

@@ -2,61 +2,62 @@ import AppKit
 
 /// A window of another app, moved and resized through the macOS Accessibility API.
 /// Frames use Accessibility coordinates: origin at the top-left of the main display, y grows downward.
-struct Window {
+struct Window: Hashable {
     let element: AXUIElement
+
+    static func == (a: Window, b: Window) -> Bool { CFEqual(a.element, b.element) }
+    func hash(into hasher: inout Hasher) { hasher.combine(CFHash(element)) }
 
     static func focused() -> Window? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
-        let appElement = AXUIElementCreateApplication(app.processIdentifier)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &value) == .success,
-              let value else { return nil }
-        return Window(element: value as! AXUIElement)
+        let window: AXUIElement? = attribute(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute)
+        return window.map(Window.init)
     }
 
-    func isSame(as other: AXUIElement) -> Bool {
-        CFEqual(element, other)
+    /// Every normal, visible window of every app.
+    static func all() -> [Window] {
+        NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && !$0.isHidden }
+            .flatMap { app -> [Window] in
+                let windows: [AXUIElement]? = attribute(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute)
+                return (windows ?? []).map(Window.init)
+            }
+            .filter(\.isTileable)
+    }
+
+    /// True for a normal window that's open and not minimized (false for dialogs, panels and closed windows).
+    var isTileable: Bool {
+        let subrole: String? = Window.attribute(element, kAXSubroleAttribute)
+        let minimized: Bool? = Window.attribute(element, kAXMinimizedAttribute)
+        return subrole == kAXStandardWindowSubrole && minimized == false
     }
 
     var frame: CGRect {
         var origin = CGPoint.zero, size = CGSize.zero
-        var value: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &value) == .success {
-            AXValueGetValue(value as! AXValue, .cgPoint, &origin)
-        }
-        if AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &value) == .success {
-            AXValueGetValue(value as! AXValue, .cgSize, &size)
-        }
+        if let value: AXValue = Window.attribute(element, kAXPositionAttribute) { AXValueGetValue(value, .cgPoint, &origin) }
+        if let value: AXValue = Window.attribute(element, kAXSizeAttribute) { AXValueGetValue(value, .cgSize, &size) }
         return CGRect(origin: origin, size: size)
     }
 
     func setFrame(_ frame: CGRect) {
         // Some apps animate and fight resizes while "enhanced user interface" is on, so pause it.
-        var pid: pid_t = 0
-        AXUIElementGetPid(element, &pid)
         let app = AXUIElementCreateApplication(pid)
-        let enhancedUI = "AXEnhancedUserInterface" as CFString
-        var wasEnhanced: CFTypeRef?
-        AXUIElementCopyAttributeValue(app, enhancedUI, &wasEnhanced)
-        let restoreEnhanced = (wasEnhanced as? Bool) == true
-        if restoreEnhanced { AXUIElementSetAttributeValue(app, enhancedUI, kCFBooleanFalse) }
+        let enhancedUI = "AXEnhancedUserInterface"
+        let wasEnhanced: Bool? = Window.attribute(app, enhancedUI)
+        if wasEnhanced == true { AXUIElementSetAttributeValue(app, enhancedUI as CFString, kCFBooleanFalse) }
 
         // Position is set twice: macOS may shrink a resize that would run off-screen from the old position.
-        setPosition(frame.origin)
+        move(to: frame.origin)
         setSize(frame.size)
-        setPosition(frame.origin)
+        move(to: frame.origin)
 
-        if restoreEnhanced { AXUIElementSetAttributeValue(app, enhancedUI, kCFBooleanTrue) }
+        if wasEnhanced == true { AXUIElementSetAttributeValue(app, enhancedUI as CFString, kCFBooleanTrue) }
     }
 
-    private func setPosition(_ point: CGPoint) {
-        var point = point
-        AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &point)!)
-    }
-
-    private func setSize(_ size: CGSize) {
-        var size = size
-        AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+    /// Brings the window to the front and gives it keyboard focus.
+    func focus() {
+        AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+        NSRunningApplication(processIdentifier: pid)?.activate()
     }
 
     /// Usable area (minus menu bar and Dock) of the screen this window is mostly on.
@@ -73,5 +74,28 @@ struct Window {
         }
         let screen = NSScreen.screens.max { overlap($0) < overlap($1) } ?? NSScreen.screens[0]
         return flipped(screen.visibleFrame)
+    }
+
+    /// The process ID of the app that owns the window.
+    var pid: pid_t {
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        return pid
+    }
+
+    func move(to point: CGPoint) {
+        var point = point
+        AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &point)!)
+    }
+
+    private func setSize(_ size: CGSize) {
+        var size = size
+        AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+    }
+
+    private static func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value as? T
     }
 }

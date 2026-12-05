@@ -1,28 +1,37 @@
 #!/bin/zsh
-# Builds build/Tiler.app and build/Tiler.zip (universal: Apple Silicon + Intel).
+# Builds build/Pano.app and build/Pano.zip (universal: Apple Silicon + Intel).
 # Pass --install to also copy the app into /Applications and launch it.
 set -e
 cd "$(dirname "$0")"
 
-app=build/Tiler.app
-rm -rf build && mkdir -p $app/Contents/MacOS $app/Contents/Resources
+# Build and sign outside the repo: iCloud-synced folders like Documents keep adding Finder metadata, which codesign rejects.
+work=$(mktemp -d)
+app=$work/Pano.app
+mkdir -p $app/Contents/MacOS $app/Contents/Resources
 cp Info.plist $app/Contents/
 cp Resources/AppIcon.icns $app/Contents/Resources/
 
 for arch in arm64 x86_64; do
-    swiftc -O -swift-version 5 -target $arch-apple-macos14 Sources/*.swift -o build/Tiler-$arch
+    swiftc -O -swift-version 5 -target $arch-apple-macos14 Sources/*.swift -o $work/Pano-$arch
 done
-lipo -create build/Tiler-arm64 build/Tiler-x86_64 -output $app/Contents/MacOS/Tiler
-rm build/Tiler-*
+lipo -create $work/Pano-arm64 $work/Pano-x86_64 -output $app/Contents/MacOS/Pano
 
-xattr -cr $app  # codesign rejects Finder metadata
-codesign --force --sign - $app
-ditto -c -k --keepParent $app build/Tiler.zip
+# Sign with a local certificate if there is one, so macOS keeps the Accessibility permission across rebuilds.
+# Without it, fall back to ad-hoc signing (permission must be re-granted after every build).
+identity=-
+security find-identity -p codesigning | grep -q "Pano Local Signing" && identity="Pano Local Signing"
+xattr -cr $app
+codesign --force --sign "$identity" $app
+
+rm -rf build && mkdir build
+ditto -c -k --norsrc --keepParent $app build/Pano.zip
+ditto --norsrc $app build/Pano.app
 
 if [[ "$1" == "--install" ]]; then
-    pkill -x Tiler || true
-    rm -rf /Applications/Tiler.app
-    cp -R $app /Applications/
-    open /Applications/Tiler.app
+    pkill -x Pano || true
+    rm -rf /Applications/Pano.app
+    ditto --norsrc $app /Applications/Pano.app
+    open /Applications/Pano.app
 fi
-echo "Built $app and build/Tiler.zip"
+rm -rf $work
+echo "Built build/Pano.app and build/Pano.zip"

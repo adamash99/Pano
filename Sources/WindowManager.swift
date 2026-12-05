@@ -1,18 +1,22 @@
 import AppKit
 
-enum Action {
+enum Action: Hashable {
     case topHalf, bottomHalf, fullHeight
-    case width(sixths: Int)
+    case width(CGFloat)  // fraction of the screen
     case fill
     case moveLeft, moveRight, moveUp, moveDown
     case restore
+    // Scrollable tiling only
+    case toggleTiling
+    case focusLeft, focusRight, focusUp, focusDown
 }
 
-/// Applies actions to the focused window. The screen is treated as 6 columns wide and 2 rows tall.
+/// Applies actions to the focused window when tiling mode is off.
+/// Left edges snap to a 12-column grid so every width (sixths, quarters, thirds, halves) lines up.
 final class WindowManager {
     /// Where a window was before we first changed it, plus the frame we last gave it.
     private struct History {
-        let element: AXUIElement
+        let window: Window
         var original: CGRect
         var lastSet: CGRect
     }
@@ -20,13 +24,13 @@ final class WindowManager {
 
     func perform(_ action: Action) {
         guard let window = Window.focused() else { return NSSound.beep() }
-        if case .restore = action { return restore(window) }
+        if action == .restore { return restore(window) }
 
         let current = window.frame
         let screen = window.screenArea
-        let column = screen.width / 6
+        let twelfth = screen.width / 12
+        let slot = ((current.minX - screen.minX) / twelfth).rounded()
         let half = screen.height / 2
-        let columnIndex = ((current.minX - screen.minX) / column).rounded()
         var target = current
 
         switch action {
@@ -39,21 +43,21 @@ final class WindowManager {
         case .fullHeight:
             target.origin.y = screen.minY
             target.size.height = screen.height
-        case .width(let sixths):
-            target.size.width = column * CGFloat(sixths)
-            target.origin.x = screen.minX + columnIndex * column
+        case .width(let fraction):
+            target.size.width = screen.width * fraction
+            target.origin.x = screen.minX + slot * twelfth
         case .fill:
             target = screen
         case .moveLeft:
-            target.origin.x = screen.minX + (columnIndex - 1) * column
+            target.origin.x = screen.minX + (slot - 2) * twelfth
         case .moveRight:
-            target.origin.x = screen.minX + (columnIndex + 1) * column
+            target.origin.x = screen.minX + (slot + 2) * twelfth
         case .moveUp:
             target.origin.y = screen.minY
         case .moveDown:
             target.origin.y = max(screen.minY, screen.maxY - current.height)
-        case .restore:
-            return
+        default:
+            return NSSound.beep()
         }
 
         // Keep the window inside the screen horizontally.
@@ -66,17 +70,17 @@ final class WindowManager {
         window.setFrame(target)
         let after = window.frame
 
-        if let i = history.firstIndex(where: { window.isSame(as: $0.element) }) {
+        if let i = history.firstIndex(where: { $0.window == window }) {
             // If the user moved the window by hand since our last change, that becomes the new restore point.
             if history[i].lastSet != before { history[i].original = before }
             history[i].lastSet = after
         } else {
-            history.append(History(element: window.element, original: before, lastSet: after))
+            history.append(History(window: window, original: before, lastSet: after))
         }
     }
 
     private func restore(_ window: Window) {
-        guard let i = history.firstIndex(where: { window.isSame(as: $0.element) }) else { return NSSound.beep() }
+        guard let i = history.firstIndex(where: { $0.window == window }) else { return NSSound.beep() }
         window.setFrame(history[i].original)
         history.remove(at: i)
     }

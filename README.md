@@ -20,7 +20,8 @@ Every shortcut is **Control + Option + key**. Each one acts on the window you're
 | `M` | 2/3 width |
 | `,` | 3/4 width |
 | `.` | 5/6 width |
-| `Return` | Fill the whole screen |
+| `/` | Fill the whole screen (Option + Command + `/` works too) |
+| `Return` | Center the window left to right; in scrollable tiling, scroll the strip to center it. Number-pad `Enter` and Option + Command + `Return` work too |
 | `Backspace` | Put the window back where it was before Pano moved it |
 | `←` `→` | Move 1/6 of the screen left or right |
 | `↑` `↓` | Move to the top or bottom of the screen |
@@ -30,13 +31,14 @@ Width shortcuts line the window's left edge up with a 12-column grid, so halves,
 
 ## Scrollable tiling
 
-Press **Control + Option + F** to turn it on. Every window on your screen goes onto a strip that can be wider than the screen. Windows keep their size and pack edge to edge: each one takes the left-most spot it fits in, as high up as possible, so they flow to the right with no gaps. Resize a window by hand and the others move to fit around it. **Swipe four fingers left or right** on the trackpad to scroll through them. If the windows together are narrower than the screen, they stay packed together and the swipe slides the whole group anywhere between the screen's left and right edges. You can change how fast it scrolls under **Swipe Speed** in the menu.
+Scrollable tiling is on when Pano starts. Press **Control + Option + F** to turn it off or back on. Every window on your screen goes onto a strip that can be wider than the screen. Windows keep their size and pack edge to edge: each one takes the left-most spot it fits in, as high up as possible, so they flow to the right with no gaps. Resize a window by hand and the others move to fit around it. **Swipe four fingers left or right** on the trackpad to scroll through them. If the windows together are narrower than the screen, they stay packed together and the swipe slides the whole group anywhere between the screen's left and right edges. You can change how fast it scrolls under **Swipe Speed** in the menu.
 
 | Key (all with Control + Option) | What it does |
 | --- | --- |
 | `←` `→` `↑` `↓` | Swap the window with its neighbor in that direction |
 | `Command` `←` `→` `↑` `↓` | Switch to the neighboring window in that direction |
-| Size keys (`Y` `N` `H` `U` `I` `J` `K` `M` `,` `.` `Return`) | Resize the window as usual; the strip repacks around it |
+| Size keys (`Y` `N` `H` `U` `I` `J` `K` `M` `,` `.` `/`) | Resize the window as usual; the strip repacks around it |
+| `Return` | Scroll the strip so the window is in the middle of the screen, leaving empty space beside the strip if needed. Its place in the line doesn't change |
 
 New windows join the strip right after the current one. Clicking a window or using Command-Tab scrolls the strip to show it. Press **Control + Option + F** again to turn tiling off and put every window back where it was.
 

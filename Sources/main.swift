@@ -8,6 +8,8 @@ struct Shortcut {
     var modifiers: NSEvent.ModifierFlags = [.control, .option]
     let title: String
     let action: Action
+    /// More keys that do the same thing, not shown in the menu.
+    var otherKeys: [(keyCode: Int, modifiers: NSEvent.ModifierFlags)] = []
 }
 
 func arrow(_ key: Int) -> String { String(UnicodeScalar(key)!) }
@@ -36,7 +38,11 @@ let sections: [(title: String, shortcuts: [Shortcut])] = [
         Shortcut(keyCode: kVK_DownArrow, key: down, title: "Down", action: .moveDown),
     ]),
     ("Window", [
-        Shortcut(keyCode: kVK_Return, key: "\r", title: "Fill Screen", action: .fill),
+        Shortcut(keyCode: kVK_ANSI_Slash, key: "/", title: "Fill Screen", action: .fill,
+                 otherKeys: [(kVK_ANSI_Slash, [.option, .command])]),
+        Shortcut(keyCode: kVK_Return, key: "\r", title: "Center", action: .center,
+                 otherKeys: [(kVK_ANSI_KeypadEnter, [.control, .option]),
+                             (kVK_Return, [.option, .command]), (kVK_ANSI_KeypadEnter, [.option, .command])]),
         Shortcut(keyCode: kVK_Delete, key: "\u{8}", title: "Restore", action: .restore),
     ]),
     ("Scrollable Tiling", [
@@ -52,6 +58,10 @@ let sections: [(title: String, shortcuts: [Shortcut])] = [
     ]),
 ]
 let shortcuts = sections.flatMap(\.shortcuts)
+/// Every key that's registered, including the extra keys some shortcuts have.
+let bindings = shortcuts.flatMap { shortcut in
+    ([(shortcut.keyCode, shortcut.modifiers)] + shortcut.otherKeys).map { (keyCode: $0.0, modifiers: $0.1, shortcut: shortcut) }
+}
 
 /// User settings, saved between launches.
 enum Settings {
@@ -72,12 +82,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var tilingModeItem: NSMenuItem!
     private var swipeSpeedItems: [NSMenuItem] = []
+    private var accessibilityItems: [NSMenuItem] = []  // shown only while Pano lacks Accessibility access
+    private var startTilingTimer: Timer?  // keeps trying to turn tiling on at launch until it works
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Shows the "allow Accessibility access" prompt if we don't have it yet.
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
 
-        hotKeys = HotKeys(shortcuts.map { ($0.keyCode, $0.modifiers, $0.action) }) { [weak self] action in
+        hotKeys = HotKeys(bindings.map { ($0.keyCode, $0.modifiers, $0.shortcut.action) }) { [weak self] action in
             self?.perform(action)
         }
         FourFingerSwipe.start(onMove: { [weak self] fraction in self?.tiler?.swipe(by: fraction) },
@@ -85,10 +97,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = menuBarIcon(tiling: false)
         statusItem.menu = makeMenu()
+        startTilingAtLaunch()
+    }
+
+    /// Tiling is on by default. It can't start until Pano has Accessibility access and there's a window to tile,
+    /// so it keeps trying until it works or the user toggles tiling themselves.
+    private func startTilingAtLaunch() {
+        startTilingTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self, self.tiler == nil else { return timer.invalidate() }
+            guard AXIsProcessTrusted(), let tiler = ScrollingTiler() else { return }
+            self.tiler = tiler
+            self.statusItem.button?.image = menuBarIcon(tiling: true)
+            timer.invalidate()
+        }
+        startTilingTimer?.fire()
     }
 
     private func perform(_ action: Action) {
         if action == .toggleTiling {
+            startTilingTimer?.invalidate()
             if let tiler {
                 tiler.stop()
                 self.tiler = nil
@@ -108,7 +135,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
         menu.delegate = self
-        let failed = shortcuts.indices.filter { hotKeys.failed.contains($0) }.map { shortcuts[$0].title }
+        let accessibility = NSMenuItem(title: "⚠️ Pano needs Accessibility access — click to open Settings, then quit and reopen Pano",
+                                       action: #selector(openAccessibilitySettings), keyEquivalent: "")
+        accessibility.target = self
+        accessibilityItems = [accessibility, .separator()]
+        accessibilityItems.forEach(menu.addItem)
+
+        let failed = Set(hotKeys.failed.map { bindings[$0].shortcut.title }).sorted()
         if !failed.isEmpty {
             menu.addItem(withTitle: "Shortcuts taken by another app:", action: nil, keyEquivalent: "")
             menu.addItem(withTitle: failed.joined(separator: ", "), action: nil, keyEquivalent: "")
@@ -150,9 +183,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         tilingModeItem.state = tiler == nil ? .off : .on
+        let trusted = AXIsProcessTrusted()
+        accessibilityItems.forEach { $0.isHidden = trusted }
         for item in swipeSpeedItems {
             item.state = item.representedObject as! Double == Settings.swipeSpeed ? .on : .off
         }
+    }
+
+    @objc private func openAccessibilitySettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
     @objc private func setSwipeSpeed(_ item: NSMenuItem) {

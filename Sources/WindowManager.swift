@@ -4,6 +4,7 @@ enum Action: Hashable {
     case topHalf, bottomHalf, fullHeight
     case width(CGFloat)  // fraction of the screen
     case fill
+    case center  // horizontally; in tiling mode, scrolls the strip instead of moving the window within it
     case moveLeft, moveRight, moveUp, moveDown
     case restore
     // Scrollable tiling only
@@ -48,6 +49,8 @@ final class WindowManager {
             target.origin.x = screen.minX + slot * twelfth
         case .fill:
             target = screen
+        case .center:
+            target.origin.x = screen.midX - current.width / 2
         case .moveLeft:
             target.origin.x = screen.minX + (slot - 2) * twelfth
         case .moveRight:

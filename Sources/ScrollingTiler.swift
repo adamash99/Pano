@@ -16,6 +16,8 @@ final class ScrollingTiler {
     private var placements: [Placement] = []
     private var focused: Window
     private var scroll: CGFloat = 0  // how far the screen has scrolled along the strip, in points
+    /// The window the user last centered. It stays centered even past the strip's ends, until the strip is scrolled.
+    private var centered: Window?
     private var originalFrames: [(window: Window, frame: CGRect)] = []
     private var timer: Timer?
     private var scrollPending = false
@@ -57,8 +59,14 @@ final class ScrollingTiler {
         }
     }
 
-    /// Handles arrow keys. Returns false for actions tiling mode doesn't handle.
+    /// Handles arrow keys and centering. Returns false for actions tiling mode doesn't handle.
     func perform(_ action: Action) -> Bool {
+        if action == .center {
+            momentum?.invalidate()
+            center(focused)
+            applyScroll()
+            return true
+        }
         let directions: [Action: (Direction, focus: Bool)] = [
             .moveLeft: (.left, false), .moveRight: (.right, false), .moveUp: (.up, false), .moveDown: (.down, false),
             .focusLeft: (.left, true), .focusRight: (.right, true), .focusUp: (.up, true), .focusDown: (.down, true),
@@ -123,8 +131,10 @@ final class ScrollingTiler {
     }
 
     private func scrollStrip(by points: CGFloat) {
+        let before = scroll
+        centered = nil
         scroll += points
-        clampScroll()
+        clampScroll(from: before)
         // Trackpad events arrive faster than windows can move, so only move them once per batch of events.
         if !scrollPending {
             scrollPending = true
@@ -236,15 +246,39 @@ final class ScrollingTiler {
     /// Scrolls just far enough to show the whole window.
     private func reveal(_ window: Window) {
         guard let rect = placements.first(where: { $0.window == window })?.rect else { return }
+        let before = scroll
+        if window != centered { centered = nil }
         scroll = min(scroll, rect.minX)
         scroll = max(scroll, rect.maxX - screen.width)
-        clampScroll()
+        clampScroll(from: before)
     }
 
-    /// Keeps the screen from scrolling past either end of the strip.
-    private func clampScroll() {
+    /// Scrolls so the window sits in the middle of the screen, leaving empty space beside the strip if it has to.
+    private func center(_ window: Window) {
+        guard let scroll = centeredScroll(for: window) else { return }
+        centered = window
+        self.scroll = scroll
+    }
+
+    /// The scroll that puts the window in the middle of the screen.
+    private func centeredScroll(for window: Window) -> CGFloat? {
+        placements.first(where: { $0.window == window }).map { $0.rect.midX - screen.width / 2 }
+    }
+
+    /// Keeps the strip on screen. A strip wider than the screen scrolls between its two ends.
+    /// A narrower one stays packed together but can slide anywhere between the screen's left and right edges
+    /// (a negative scroll shifts it right).
+    /// Two exceptions let it go further: a centered window stays centered, and when the scroll is already past
+    /// those limits (`previous`), it may move back toward them but not further out.
+    private func clampScroll(from previous: CGFloat? = nil) {
         let stripWidth = placements.map(\.rect.maxX).max() ?? 0
-        scroll = max(0, min(scroll, stripWidth - screen.width))
+        let overflow = stripWidth - screen.width
+        var low = min(0, overflow), high = max(0, overflow)
+        for allowed in [previous, centered.flatMap(centeredScroll)].compactMap({ $0 }) {
+            low = min(low, allowed)
+            high = max(high, allowed)
+        }
+        scroll = max(low, min(scroll, high))
     }
 
     /// The nearest window in a direction that lines up with this one (shares some height for left/right, some width for up/down).

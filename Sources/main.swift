@@ -84,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var swipeSpeedItems: [NSMenuItem] = []
     private var accessibilityItems: [NSMenuItem] = []  // shown only while Pano lacks Accessibility access
     private var startTilingTimer: Timer?  // keeps trying to turn tiling on at launch until it works
+    private var terminateSignal: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Shows the "allow Accessibility access" prompt if we don't have it yet.
@@ -98,6 +99,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.image = menuBarIcon(tiling: false)
         statusItem.menu = makeMenu()
         startTilingAtLaunch()
+
+        // Quit normally when killed (e.g. by build.sh), so windows get put back.
+        signal(SIGTERM, SIG_IGN)
+        terminateSignal = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        terminateSignal?.setEventHandler { NSApp.terminate(nil) }
+        terminateSignal?.resume()
+    }
+
+    /// Puts windows back where they were, so none are left parked at the screen's edge.
+    func applicationWillTerminate(_ notification: Notification) {
+        tiler?.stop()
     }
 
     /// Tiling is on by default. It can't start until Pano has Accessibility access and there's a window to tile,
@@ -127,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if let tiler, tiler.perform(action) {
             return
         } else {
-            windowManager.perform(action)
+            windowManager.perform(action, tiling: tiler != nil)
             tiler?.refresh()
         }
     }

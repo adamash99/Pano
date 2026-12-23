@@ -8,33 +8,41 @@ struct Window: Hashable {
     static func == (a: Window, b: Window) -> Bool { CFEqual(a.element, b.element) }
     func hash(into hasher: inout Hasher) { hasher.combine(CFHash(element)) }
 
-    static func focused() -> Window? {
+    /// How long background checks wait for a busy app, in seconds. macOS's default is longer and would freeze Pano too.
+    static let quickTimeout: Float = 0.25
+
+    /// A timeout of 0 means the macOS default.
+    static func focused(timeout: Float = 0) -> Window? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
-        let window: AXUIElement? = attribute(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute)
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, timeout)
+        let window: AXUIElement? = attribute(element, kAXFocusedWindowAttribute)
         return window.map(Window.init)
     }
 
-    /// Every normal, visible window of every app.
+    /// Every normal, visible window of every app, on the current Space.
     static func all() -> [Window] {
         NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && !$0.isHidden }
             .flatMap { app -> [Window] in
-                let windows: [AXUIElement]? = attribute(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute)
+                let element = AXUIElementCreateApplication(app.processIdentifier)
+                AXUIElementSetMessagingTimeout(element, quickTimeout)
+                let windows: [AXUIElement]? = attribute(element, kAXWindowsAttribute)
                 return (windows ?? []).map(Window.init)
             }
             .filter(\.isTileable)
     }
 
     enum State {
-        case tileable  // a normal window that's open and not minimized
-        case notTileable  // a dialog or panel, or minimized or closed
+        case tileable  // a normal window that's open and showing
+        case away  // minimized, or its app is hidden, so it may come back
+        case notTileable  // closed, or a dialog or panel
         case notResponding  // the app is running but too busy to answer, so we can't tell
     }
 
     var state: State {
-        // Give up on a busy app quickly, so it doesn't freeze Pano too.
-        AXUIElementSetMessagingTimeout(element, 0.25)
-        defer { AXUIElementSetMessagingTimeout(element, 0) }  // 0 means the default
+        AXUIElementSetMessagingTimeout(element, Window.quickTimeout)
+        defer { AXUIElementSetMessagingTimeout(element, 0) }
 
         var subrole: CFTypeRef?, minimized: CFTypeRef?
         var error = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
@@ -43,7 +51,12 @@ struct Window: Hashable {
         }
         // An app that has quit gives the same error as a busy one.
         if error == .cannotComplete, NSRunningApplication(processIdentifier: pid) != nil { return .notResponding }
-        return subrole as? String == kAXStandardWindowSubrole && minimized as? Bool == false ? .tileable : .notTileable
+        guard error == .success else { return .notTileable }
+        if minimized as? Bool == true { return .away }
+        if subrole as? String == kAXStandardWindowSubrole { return .tileable }
+        // macOS reports a hidden app's windows as dialogs.
+        let hidden: Bool? = Window.attribute(AXUIElementCreateApplication(pid), kAXHiddenAttribute)
+        return hidden == true ? .away : .notTileable
     }
 
     var isTileable: Bool { state == .tileable }

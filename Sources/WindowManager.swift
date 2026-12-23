@@ -12,7 +12,7 @@ enum Action: Hashable {
     case focusLeft, focusRight, focusUp, focusDown
 }
 
-/// Applies actions to the focused window when tiling mode is off.
+/// Applies actions to the focused window. In tiling mode it only handles resizing and restoring.
 /// Left edges snap to a 12-column grid so every width (sixths, quarters, thirds, halves) lines up.
 final class WindowManager {
     /// Where a window was before we first changed it, plus the frame we last gave it.
@@ -23,7 +23,7 @@ final class WindowManager {
     }
     private var history: [History] = []
 
-    func perform(_ action: Action) {
+    func perform(_ action: Action, tiling: Bool) {
         guard let window = Window.focused() else { return NSSound.beep() }
         if action == .restore { return restore(window) }
 
@@ -65,17 +65,20 @@ final class WindowManager {
 
         // Keep the window inside the screen horizontally.
         target.origin.x = max(screen.minX, min(target.minX, screen.maxX - target.width))
-        apply(target, to: window)
+        apply(target, to: window, tiling: tiling)
     }
 
-    private func apply(_ target: CGRect, to window: Window) {
+    private func apply(_ target: CGRect, to window: Window, tiling: Bool) {
         let before = window.frame
         window.setFrame(target)
         let after = window.frame
 
         if let i = history.firstIndex(where: { $0.window == window }) {
-            // If the user moved the window by hand since our last change, that becomes the new restore point.
-            if history[i].lastSet != before { history[i].original = before }
+            // If the user changed the window by hand since our last change, that becomes the new restore point.
+            // In tiling mode the strip moves windows around, so only a new size counts.
+            let lastSet = history[i].lastSet
+            let changedByHand = tiling ? lastSet.size != before.size : lastSet != before
+            if changedByHand { history[i].original = before }
             history[i].lastSet = after
         } else {
             history.append(History(window: window, original: before, lastSet: after))

@@ -12,7 +12,10 @@ final class ScrollingTiler {
     private enum Direction { case left, right, up, down }
 
     private var screen: CGRect
-    private var order: [Window] = []  // windows claim spots on the strip in this order
+    /// Windows claim spots on the strip in this order. Minimized and hidden ones keep their place in line but take no room.
+    private var order: [Window] = []
+    private var shown: Set<Window> = []  // the windows in `order` that aren't minimized or hidden
+    private var busyApps: Set<pid_t> = []  // apps too busy to answer, whose windows are left alone until they do
     private var placements: [Placement] = []
     private var focused: Window
     private var scroll: CGFloat = 0  // how far the screen has scrolled along the strip, in points
@@ -20,6 +23,8 @@ final class ScrollingTiler {
     private var centered: Window?
     private var originalFrames: [(window: Window, frame: CGRect)] = []
     private var timer: Timer?
+    private var nextSync = Date.distantPast
+    private var nextScan = Date.distantPast  // when to look for windows opened in the background
     private var scrollPending = false
     private var animation: Timer?
     private let animationDuration = 0.2  // seconds
@@ -39,6 +44,7 @@ final class ScrollingTiler {
             .filter { $0.screenArea == screen }
             .sorted { ($0.frame.minX, $0.frame.minY) < ($1.frame.minX, $1.frame.minY) }
         guard let first = order.first else { return nil }
+        shown = Set(order)
         focused = order.contains(current) ? current : first
         originalFrames = order.map { ($0, $0.frame) }
 
@@ -54,7 +60,7 @@ final class ScrollingTiler {
         timer?.invalidate()
         animation?.invalidate()
         momentum?.invalidate()
-        for (window, frame) in originalFrames where window.isTileable {
+        for (window, frame) in originalFrames where window.state != .notResponding {
             window.setFrame(frame)
         }
     }
@@ -145,19 +151,14 @@ final class ScrollingTiler {
         }
     }
 
-    /// Picks up windows that closed, opened, resized, or gained focus since the last check.
+    /// Picks up windows that closed, opened, hid, resized, or gained focus since the last check.
     private func sync() {
-        guard Window.canReadWindows else { return }
-        let count = order.count
-        // Windows of a busy app stay on the strip. Checking one per app is enough to know it's busy.
-        var busyApps: Set<pid_t> = []
-        order.removeAll { window in
-            if busyApps.contains(window.pid) { return false }
-            let state = window.state
-            if state == .notResponding { busyApps.insert(window.pid) }
-            return state == .notTileable
-        }
-        var changed = order.count != count
+        let start = Date()
+        guard start > nextSync, Window.canReadWindows else { return }
+        // Waiting on a busy app makes a check slow. Resting afterwards keeps Pano responsive.
+        defer { nextSync = Date().addingTimeInterval(Date().timeIntervalSince(start) * 2) }
+
+        var changed = updateWindowStates()
         var revealFocused = false
 
         // The strip's screen was unplugged or changed size: move to the screen macOS put the focused window on.
@@ -167,25 +168,25 @@ final class ScrollingTiler {
             revealFocused = true
         }
 
-        if Date() > ignoreFocusChangesUntil, let current = Window.focused(), current != focused {
+        if Date() > ignoreFocusChangesUntil, let current = Window.focused(timeout: Window.quickTimeout), current != focused {
             if !order.contains(current), current.isTileable, current.screenArea == screen {
-                // A new window joins the strip right after the focused one.
-                let index = order.firstIndex(of: focused).map { $0 + 1 } ?? order.count
-                order.insert(current, at: index)
-                if !originalFrames.contains(where: { $0.window == current }) {
-                    originalFrames.append((current, current.frame))
-                }
+                join(current)
                 changed = true
             }
-            if order.contains(current) {
+            if shown.contains(current) {
                 focused = current
                 revealFocused = true
             }
         }
-        if !order.contains(focused), let first = order.first {
+        let mouseIsUp = NSEvent.pressedMouseButtons == 0
+        if mouseIsUp, Date() > nextScan {
+            nextScan = Date().addingTimeInterval(1)
+            if joinBackgroundWindows() { changed = true }
+        }
+        if !shown.contains(focused), let first = order.first(where: shown.contains) {
             focused = first
         }
-        if !changed, NSEvent.pressedMouseButtons == 0 {
+        if !changed, mouseIsUp {
             // A window was resized by hand. Waiting for the mouse to be released avoids fighting a resize in progress.
             changed = placements.contains { !busyApps.contains($0.window.pid) && $0.window.frame.size != $0.rect.size }
         }
@@ -193,6 +194,47 @@ final class ScrollingTiler {
         if changed { arrange() }
         if revealFocused { reveal(focused) }
         if changed || revealFocused { applyScroll() }
+    }
+
+    /// Checks which windows are closed, hidden or busy. Returns true if the strip needs repacking.
+    private func updateWindowStates() -> Bool {
+        let wasShown = shown, wasBusy = busyApps
+        busyApps = []
+        order.removeAll { window in
+            // Checking one window per app is enough to know the app is busy.
+            if busyApps.contains(window.pid) { return false }
+            switch window.state {
+            case .tileable: shown.insert(window)
+            case .away: shown.remove(window)
+            case .notResponding: busyApps.insert(window.pid)
+            case .notTileable:
+                shown.remove(window)
+                return true
+            }
+            return false
+        }
+        // An app that's no longer busy missed any moves made in the meantime.
+        return shown != wasShown || !wasBusy.isSubset(of: busyApps)
+    }
+
+    /// Adds windows that opened without taking focus. Returns true if there were any.
+    private func joinBackgroundWindows() -> Bool {
+        let visible = Window.all()
+        // If most of the strip isn't visible, the user is on another Space. Leave that Space's windows alone.
+        guard visible.filter(shown.contains).count * 2 >= shown.count else { return false }
+        let new = visible.filter { !order.contains($0) && $0.screenArea == screen }
+        new.forEach(join)
+        return !new.isEmpty
+    }
+
+    /// Puts a new window on the strip right after the focused one.
+    private func join(_ window: Window) {
+        let index = order.firstIndex(of: focused).map { $0 + 1 } ?? order.count
+        order.insert(window, at: index)
+        shown.insert(window)
+        if !originalFrames.contains(where: { $0.window == window }) {
+            originalFrames.append((window, window.frame))
+        }
     }
 
     /// Works out every window's spot on the strip, packing each one against the windows before it:
@@ -214,8 +256,8 @@ final class ScrollingTiler {
             return CGRect(origin: CGPoint(x: xs.last!, y: 0), size: size)  // past every window: always free
         }
 
-        placements = order.map { window in
-            var size = window.frame.size
+        placements = order.filter(shown.contains).map { window in
+            var size = busyApps.contains(window.pid) ? .zero : window.frame.size
             if size == .zero, let known = placements.first(where: { $0.window == window }) {
                 size = known.rect.size  // the app is too busy to say
             }
@@ -231,7 +273,8 @@ final class ScrollingTiler {
     /// Animated moves slide windows there with an ease-out; unanimated moves (used while swiping) jump straight there.
     private func applyScroll(animated: Bool = true) {
         animation?.invalidate()
-        let targets: [(window: Window, end: CGPoint)] = placements.map { placement in
+        let movable = placements.filter { !busyApps.contains($0.window.pid) }
+        let targets: [(window: Window, end: CGPoint)] = movable.map { placement in
             var frame = placement.rect.offsetBy(dx: screen.minX - scroll, dy: screen.minY)
             // macOS won't move a window fully off-screen, so park scrolled-away windows at the edge, 1pt showing.
             if frame.maxX <= screen.minX { frame.origin.x = screen.minX - frame.width + 1 }

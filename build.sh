@@ -29,6 +29,7 @@ ditto --norsrc $app build/Pano.app
 
 if [[ "$1" == "--install" ]]; then
     pkill -x Pano || true
+    for i in {1..50}; do pgrep -x Pano >/dev/null || break; sleep 0.1; done  # let it put windows back first
     rm -rf /Applications/Pano.app
     ditto --norsrc $app /Applications/Pano.app
     open /Applications/Pano.app

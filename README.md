@@ -40,7 +40,7 @@ Scrollable tiling is on when Pano starts. Press **Control + Option + F** to turn
 | Size keys (`Y` `N` `H` `U` `I` `J` `K` `M` `,` `.` `/`) | Resize the window as usual; the strip repacks around it |
 | `Return` | Scroll the strip so the window is in the middle of the screen, leaving empty space beside the strip if needed. Its place in the line doesn't change |
 
-New windows join the strip right after the current one. Clicking a window or using Command-Tab scrolls the strip to show it. Press **Control + Option + F** again to turn tiling off and put every window back where it was.
+New windows join the strip right after the current one. Minimized and hidden windows keep their place in line for when they come back. Clicking a window or using Command-Tab scrolls the strip to show it. Press **Control + Option + F** again to turn tiling off and put every window back where it was. Quitting Pano does the same.
 
 **To use the four-finger swipe**, turn off the macOS gesture that uses it: **System Settings → Trackpad → More Gestures → Swipe between full-screen applications**, and set it to three fingers or off.
 

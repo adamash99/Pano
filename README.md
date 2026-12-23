@@ -60,7 +60,7 @@ Requires macOS 14 or later. Works on Apple Silicon and Intel Macs.
 You need Xcode or the Command Line Tools (`xcode-select --install`).
 
 ```sh
-./build.sh            # builds build/Pano.app and build/Pano.zip
+./build.sh            # builds build/Pano.zip
 ./build.sh --install  # also copies it to /Applications and launches it
 ```
 

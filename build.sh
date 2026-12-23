@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds build/Pano.app and build/Pano.zip (universal: Apple Silicon + Intel).
+# Builds build/Pano.zip (universal: Apple Silicon + Intel).
 # Pass --install to also copy the app into /Applications and launch it.
 set -e
 cd "$(dirname "$0")"
@@ -23,9 +23,9 @@ security find-identity -p codesigning | grep -q "Pano Local Signing" && identity
 xattr -cr $app
 codesign --force --sign "$identity" $app
 
+# Only keep the zip: Spotlight would list an app in here as a second Pano.
 rm -rf build && mkdir build
 ditto -c -k --norsrc --keepParent $app build/Pano.zip
-ditto --norsrc $app build/Pano.app
 
 if [[ "$1" == "--install" ]]; then
     pkill -x Pano || true
@@ -35,4 +35,4 @@ if [[ "$1" == "--install" ]]; then
     open /Applications/Pano.app
 fi
 rm -rf $work
-echo "Built build/Pano.app and build/Pano.zip"
+echo "Built build/Pano.zip"

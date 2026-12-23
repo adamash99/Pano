@@ -25,11 +25,37 @@ struct Window: Hashable {
             .filter(\.isTileable)
     }
 
-    /// True for a normal window that's open and not minimized (false for dialogs, panels and closed windows).
-    var isTileable: Bool {
-        let subrole: String? = Window.attribute(element, kAXSubroleAttribute)
-        let minimized: Bool? = Window.attribute(element, kAXMinimizedAttribute)
-        return subrole == kAXStandardWindowSubrole && minimized == false
+    enum State {
+        case tileable  // a normal window that's open and not minimized
+        case notTileable  // a dialog or panel, or minimized or closed
+        case notResponding  // the app is running but too busy to answer, so we can't tell
+    }
+
+    var state: State {
+        // Give up on a busy app quickly, so it doesn't freeze Pano too.
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        defer { AXUIElementSetMessagingTimeout(element, 0) }  // 0 means the default
+
+        var subrole: CFTypeRef?, minimized: CFTypeRef?
+        var error = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
+        if error == .success {
+            error = AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minimized)
+        }
+        // An app that has quit gives the same error as a busy one.
+        if error == .cannotComplete, NSRunningApplication(processIdentifier: pid) != nil { return .notResponding }
+        return subrole as? String == kAXStandardWindowSubrole && minimized as? Bool == false ? .tileable : .notTileable
+    }
+
+    var isTileable: Bool { state == .tileable }
+
+    /// False while the Mac is locked, its display is asleep, or another user is logged in.
+    /// macOS doesn't report windows reliably then.
+    static var canReadWindows: Bool {
+        guard !NSScreen.screens.isEmpty, CGDisplayIsAsleep(CGMainDisplayID()) == 0,
+              let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        let locked = session["CGSSessionScreenIsLocked"] as? Bool ?? false
+        let onScreen = session[kCGSessionOnConsoleKey] as? Bool ?? false
+        return onScreen && !locked
     }
 
     var frame: CGRect {
@@ -62,18 +88,21 @@ struct Window: Hashable {
 
     /// Usable area (minus menu bar and Dock) of the screen this window is mostly on.
     var screenArea: CGRect {
-        let mainHeight = NSScreen.screens[0].frame.height
-        // NSScreen uses bottom-left origin coordinates; flip them to match the window's.
-        func flipped(_ r: CGRect) -> CGRect {
-            CGRect(x: r.minX, y: mainHeight - r.maxY, width: r.width, height: r.height)
-        }
         let frame = self.frame
         func overlap(_ screen: NSScreen) -> CGFloat {
-            let r = flipped(screen.frame).intersection(frame)
+            let r = Window.flipped(screen.frame).intersection(frame)
             return r.isNull ? 0 : r.width * r.height
         }
         let screen = NSScreen.screens.max { overlap($0) < overlap($1) } ?? NSScreen.screens[0]
-        return flipped(screen.visibleFrame)
+        return Window.flipped(screen.visibleFrame)
+    }
+
+    /// Usable area of every connected screen.
+    static var screenAreas: [CGRect] { NSScreen.screens.map { flipped($0.visibleFrame) } }
+
+    /// NSScreen uses bottom-left origin coordinates; this flips them to match the window's.
+    private static func flipped(_ r: CGRect) -> CGRect {
+        CGRect(x: r.minX, y: NSScreen.screens[0].frame.height - r.maxY, width: r.width, height: r.height)
     }
 
     /// The process ID of the app that owns the window.

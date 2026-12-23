@@ -11,7 +11,7 @@ final class ScrollingTiler {
 
     private enum Direction { case left, right, up, down }
 
-    private let screen: CGRect
+    private var screen: CGRect
     private var order: [Window] = []  // windows claim spots on the strip in this order
     private var placements: [Placement] = []
     private var focused: Window
@@ -147,17 +147,34 @@ final class ScrollingTiler {
 
     /// Picks up windows that closed, opened, resized, or gained focus since the last check.
     private func sync() {
+        guard Window.canReadWindows else { return }
         let count = order.count
-        order.removeAll { !$0.isTileable }
+        // Windows of a busy app stay on the strip. Checking one per app is enough to know it's busy.
+        var busyApps: Set<pid_t> = []
+        order.removeAll { window in
+            if busyApps.contains(window.pid) { return false }
+            let state = window.state
+            if state == .notResponding { busyApps.insert(window.pid) }
+            return state == .notTileable
+        }
         var changed = order.count != count
         var revealFocused = false
+
+        // The strip's screen was unplugged or changed size: move to the screen macOS put the focused window on.
+        if !Window.screenAreas.contains(screen) {
+            screen = focused.screenArea
+            changed = true
+            revealFocused = true
+        }
 
         if Date() > ignoreFocusChangesUntil, let current = Window.focused(), current != focused {
             if !order.contains(current), current.isTileable, current.screenArea == screen {
                 // A new window joins the strip right after the focused one.
                 let index = order.firstIndex(of: focused).map { $0 + 1 } ?? order.count
                 order.insert(current, at: index)
-                originalFrames.append((current, current.frame))
+                if !originalFrames.contains(where: { $0.window == current }) {
+                    originalFrames.append((current, current.frame))
+                }
                 changed = true
             }
             if order.contains(current) {
@@ -170,7 +187,7 @@ final class ScrollingTiler {
         }
         if !changed, NSEvent.pressedMouseButtons == 0 {
             // A window was resized by hand. Waiting for the mouse to be released avoids fighting a resize in progress.
-            changed = placements.contains { $0.window.frame.size != $0.rect.size }
+            changed = placements.contains { !busyApps.contains($0.window.pid) && $0.window.frame.size != $0.rect.size }
         }
 
         if changed { arrange() }
@@ -198,7 +215,11 @@ final class ScrollingTiler {
         }
 
         placements = order.map { window in
-            let rect = spot(for: window.frame.size)
+            var size = window.frame.size
+            if size == .zero, let known = placements.first(where: { $0.window == window }) {
+                size = known.rect.size  // the app is too busy to say
+            }
+            let rect = spot(for: size)
             placed.append(rect)
             return Placement(window: window, rect: rect)
         }
